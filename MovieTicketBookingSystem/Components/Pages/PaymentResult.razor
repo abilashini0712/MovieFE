@@ -1,13 +1,14 @@
-﻿
-@page "/paymentResult"
+﻿@page "/paymentResult"
 
 @using System.Net.Http.Json
 
- 
+@* NOTE: no [Authorize] here on purpose.
+   Stripe sends the user back with a full page load, and the server
+   can't see the browser login at that moment. The API verifies the
+   payment with Stripe itself, so this page doesn't need it. *@
+
 @inject HttpClient Http
 @inject NavigationManager Navigation
-
-
 
 <MudPaper Class="pa-6 ma-6">
     <MudText Typo="Typo.h5">Payment Result</MudText>
@@ -21,7 +22,7 @@
     {
         <MudText>@message</MudText>
 
-        @if (bookingId > 0 && !isPaid)
+        @if (!isPaid && !string.IsNullOrWhiteSpace(PaymentIntentId))
         {
             <MudButton OnClick="CheckPayment"
                        Variant="Variant.Filled"
@@ -32,48 +33,49 @@
     }
 </MudPaper>
 
-    @code {
-    [SupplyParameterFromQuery(Name = "session_id")]
-    public string? SessionId { get; set; }
+@code {
+    // Stripe adds ?payment_intent=pi_xxx to the return URL
+    [SupplyParameterFromQuery(Name = "payment_intent")]
+    public string? PaymentIntentId { get; set; }
 
     private bool isChecking = true;
     private bool isPaid;
-    private int bookingId;
     private string message = "Checking payment status...";
 
-    protected override async Task OnParametersSetAsync()
+    // Runs only AFTER the page is interactive, and only once
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        await CheckPayment();
+        if (firstRender)
+        {
+            await CheckPayment();
+        }
     }
 
     private async Task CheckPayment()
     {
         isChecking = true;
         isPaid = false;
+        StateHasChanged();
 
         try
         {
-            if (string.IsNullOrWhiteSpace(SessionId))
+            if (string.IsNullOrWhiteSpace(PaymentIntentId))
             {
-                message = "Stripe session ID is missing.";
+                message = "Payment reference is missing.";
                 return;
             }
 
-            // var result = await Http.GetFromJsonAsync<PaymentStatusResponse>(
-            //     $"https://localhost:7218/api/Payment/status/{Uri.EscapeDataString(SessionId)}");
-
             var response = await Http.PostAsync(
-    $"https://localhost:7218/api/Payment/confirm-session/{Uri.EscapeDataString(SessionId)}",
-    null);
+                $"https://localhost:7218/api/Payment/confirm-payment/{Uri.EscapeDataString(PaymentIntentId)}",
+                null);
 
-if (!response.IsSuccessStatusCode)
-{
-    message = "Unable to verify payment. Please try again.";
-    return;
-}
+            if (!response.IsSuccessStatusCode)
+            {
+                message = "Unable to verify payment. Please try again.";
+                return;
+            }
 
-var result = await response.Content
-    .ReadFromJsonAsync<PaymentStatusResponse>();
+            var result = await response.Content.ReadFromJsonAsync<PaymentStatusResponse>();
 
             if (result == null)
             {
@@ -81,19 +83,15 @@ var result = await response.Content
                 return;
             }
 
-            bookingId = result.bookingId;
-
             if (result.status == "Paid")
             {
                 isPaid = true;
                 message = "Payment successful! Opening your ticket...";
-
-                Navigation.NavigateTo($"/ticket/{bookingId}");
+                Navigation.NavigateTo($"/ticket/{result.bookingId}");
             }
             else
             {
                 message = "Payment is still being confirmed. Please check again shortly.";
-                
             }
         }
         catch (HttpRequestException)
@@ -103,6 +101,7 @@ var result = await response.Content
         finally
         {
             isChecking = false;
+            StateHasChanged();
         }
     }
 
@@ -110,8 +109,5 @@ var result = await response.Content
     {
         public string status { get; set; } = string.Empty;
         public int bookingId { get; set; }
-        
     }
-
-     
 }

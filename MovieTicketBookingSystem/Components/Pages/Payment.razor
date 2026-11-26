@@ -5,23 +5,19 @@
 
 @inject HttpClient Http
 @inject NavigationManager Navigation
+@inject IJSRuntime JS
 
 @attribute [Authorize]
-
-
 
 <div class="payment-wrapper">
 
     <MudPaper Class="payment-card" Elevation="8">
 
         <div class="payment-icon">
-            <MudIcon Icon="@Icons.Material.Filled.Lock"
-                     Size="Size.Large" />
+            <MudIcon Icon="@Icons.Material.Filled.Lock" Size="Size.Large" />
         </div>
 
-        <MudText Typo="Typo.h5" Class="payment-title">
-            Secure Payment
-        </MudText>
+        <MudText Typo="Typo.h5" Class="payment-title">Secure Payment</MudText>
 
         <MudText Class="payment-subtitle">
             Complete your booking with confidence.
@@ -29,37 +25,39 @@
 
         <MudDivider Class="payment-divider" />
 
-        <div class="payment-info">
-            <MudIcon Icon="@Icons.Material.Filled.Security"
-                     Class="security-icon" />
+        @* Order summary - this is now YOUR UI, so show whatever you like *@
+        @if (amount > 0)
+        {
+            <div class="order-summary">
+                <span>Total to pay</span>
+                <strong>@currency.ToUpper() @((amount / 100m).ToString("N2"))</strong>
+            </div>
+        }
 
-            <MudText Class="payment-description">
-                Your card details will be entered securely
-                on Stripe Checkout. Your payment information
-                is protected.
-            </MudText>
-        </div>
+        @if (isLoadingForm)
+        {
+            <div class="form-loading">
+                <MudProgressCircular Indeterminate="true" Color="Color.Warning" />
+            </div>
+        }
+
+        @* Stripe mounts its card form inside this div.
+           Keep it always rendered (not inside an @if) so it exists
+           when JavaScript looks for it. *@
+        <div id="payment-element" class="stripe-box"></div>
 
         <MudButton OnClick="Pay"
-                   Disabled="@isLoading"
+                   Disabled="@(isLoadingForm || isPaying)"
                    FullWidth="true"
                    Class="pay-btn"
                    Variant="Variant.Filled">
-
-            <MudIcon Icon="@Icons.Material.Filled.Payment"
-                     Class="mr-2" />
-
-            @(isLoading ? "Redirecting..." : "Pay with Stripe")
-
+            <MudIcon Icon="@Icons.Material.Filled.Payment" Class="mr-2" />
+            @(isPaying ? "Processing..." : "Pay Now")
         </MudButton>
 
         <div class="payment-footer">
-            <MudIcon Icon="@Icons.Material.Filled.VerifiedUser"
-                     Size="Size.Small" />
-
-            <MudText Class="footer-text">
-                Secure checkout powered by Stripe
-            </MudText>
+            <MudIcon Icon="@Icons.Material.Filled.VerifiedUser" Size="Size.Small" />
+            <MudText Class="footer-text">Secure checkout powered by Stripe</MudText>
         </div>
 
         @if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -73,53 +71,59 @@
 
 </div>
 
-
 @code {
     [Parameter]
     public int BookingId { get; set; }
 
-    private bool isLoading;
+    private bool isLoadingForm = true;   // true while we fetch the clientSecret
+    private bool isPaying;               // true while Stripe is processing
     private string errorMessage = string.Empty;
 
-    private async Task Pay()
-    {
-        isLoading = true;
-        errorMessage = string.Empty;
+    private long amount;                 // in cents, just for display
+    private string currency = "usd";
 
+    // Runs after the page (and the #payment-element div) is on screen
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await LoadPaymentForm();
+        }
+    }
+
+    private async Task LoadPaymentForm()
+    {
         try
         {
+            // 1. Ask our API to create a PaymentIntent
             var response = await Http.PostAsJsonAsync(
-                "https://localhost:7218/api/Payment/create-checkout-session",
+                "https://localhost:7218/api/Payment/create-payment-intent",
                 new { BookingId });
 
-            // if (!response.IsSuccessStatusCode)
-            // {
-            //     errorMessage =
-            //         "Unable to start payment. Please try again.";
-            //     return;
-            // }
-
             if (!response.IsSuccessStatusCode)
-{
-    var error = await response.Content.ReadAsStringAsync();
-
-    errorMessage =
-        $"Payment failed ({(int)response.StatusCode}): {error}";
-
-    Console.WriteLine(errorMessage);
-    return;
-}
-
-            var result = await response.Content
-                .ReadFromJsonAsync<CheckoutResponse>();
-
-            if (string.IsNullOrWhiteSpace(result?.checkoutUrl))
             {
-                errorMessage = "Stripe did not return a checkout URL.";
+                var error = await response.Content.ReadAsStringAsync();
+                errorMessage = $"Unable to start payment ({(int)response.StatusCode}): {error}";
                 return;
             }
 
-            Navigation.NavigateTo(result.checkoutUrl, forceLoad: true);
+            var result = await response.Content.ReadFromJsonAsync<PaymentIntentResponse>();
+
+            if (result == null || string.IsNullOrWhiteSpace(result.clientSecret))
+            {
+                errorMessage = "Stripe did not return a client secret.";
+                return;
+            }
+
+            amount = result.amount;
+            currency = result.currency;
+
+            // 2. Tell JavaScript to build the Stripe card form
+            await JS.InvokeVoidAsync(
+                "stripePayment.init",
+                result.publishableKey,
+                result.clientSecret,
+                "#payment-element");
         }
         catch (HttpRequestException)
         {
@@ -127,285 +131,168 @@
         }
         finally
         {
-            isLoading = false;
+            isLoadingForm = false;
+            StateHasChanged();
         }
     }
 
-    private sealed class CheckoutResponse
+    private async Task Pay()
     {
-        public string checkoutUrl { get; set; } = string.Empty;
+        isPaying = true;
+        errorMessage = string.Empty;
+
+        // Where Stripe sends the user after paying (works on any domain/port)
+        var returnUrl = Navigation.ToAbsoluteUri("paymentResult").ToString();
+
+        // If payment works, the browser is redirected and this line never returns.
+        // If it fails (e.g. card declined), we get the error text back.
+        var error = await JS.InvokeAsync<string?>("stripePayment.confirm", returnUrl);
+
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            errorMessage = error;
+            isPaying = false;
+        }
+    }
+
+    // Shape of the JSON our API returns
+    private sealed class PaymentIntentResponse
+    {
+        public string clientSecret { get; set; } = string.Empty;
+        public string publishableKey { get; set; } = string.Empty;
+        public long amount { get; set; }
+        public string currency { get; set; } = "usd";
     }
 }
 
 <style>
-   
-.payment-wrapper {
-    min-height: calc(100vh - 180px);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    padding: 50px 20px;
-    background:
-        radial-gradient(
-            ellipse at center,
-            rgba(212, 160, 23, 0.09) 0%,
-            #080808 55%,
-            #000000 100%
-        );
-}
-
-/* Payment Card */
-.payment-card {
-    width: 100%;
-    max-width: 460px;
-    padding: 40px 38px;
-    background: linear-gradient(
-        145deg,
-        #191919,
-        #101010
-    ) !important;
-    border: 1px solid rgba(212, 160, 23, 0.7);
-    border-radius: 16px;
-    box-shadow:
-        0 15px 45px rgba(0, 0, 0, 0.7),
-        0 0 25px rgba(212, 160, 23, 0.12);
-    text-align: center;
-}
-
-/* Lock Icon */
-.payment-icon {
-    width: 65px;
-    height: 65px;
-    margin: 0 auto 20px;
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    background: rgba(212, 160, 23, 0.12);
-    border: 1px solid rgba(212, 160, 23, 0.4);
-    border-radius: 50%;
-    color: #D4A017;
-}
-
-/* Heading */
-.payment-title {
-    color: #D4A017;
-    font-size: 1.7rem;
-    font-weight: 800;
-    letter-spacing: 1.5px;
-    text-transform: uppercase;
-    margin-bottom: 10px;
-}
-
-/* Subtitle */
-.payment-subtitle {
-    color: #bdbdbd;
-    font-size: 0.95rem;
-    margin-bottom: 25px;
-}
-
-/* Divider */
-.payment-divider {
-    background-color: rgba(212, 160, 23, 0.3);
-    margin-bottom: 25px;
-}
-
-/* Payment Information */
-.payment-info {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    text-align: left;
-    padding: 18px;
-    margin-bottom: 25px;
-    background-color: rgba(255, 255, 255, 0.035);
-    border: 1px solid #333;
-    border-radius: 10px;
-}
-
-.security-icon {
-    color: #D4A017;
-    font-size: 25px;
-    margin-top: 2px;
-}
-
-.payment-description {
-    color: #c4c4c4;
-    font-size: 0.9rem;
-    line-height: 1.7;
-}
-
-/* Pay Button */
-.pay-btn {
-    min-height: 50px;
-    background: linear-gradient(
-        90deg,
-        #D4A017,
-        #F2C94C
-    ) !important;
-    color: #000 !important;
-    font-size: 1rem;
-    font-weight: 800;
-    letter-spacing: 0.8px;
-    border-radius: 8px;
-    box-shadow: 0 5px 15px rgba(212, 160, 23, 0.2);
-    transition: all 0.25s ease;
-}
-
-.pay-btn:hover {
-    background: #f5c542 !important;
-    box-shadow: 0 7px 22px rgba(212, 160, 23, 0.4);
-    transform: translateY(-2px);
-}
-
-.pay-btn:disabled {
-    opacity: 0.6;
-}
-
-/* Secure Footer */
-.payment-footer {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    gap: 8px;
-    margin-top: 25px;
-    color: #D4A017;
-}
-
-.footer-text {
-    color: #999;
-    font-size: 0.8rem;
-}
-
-/* Responsive */
-@@media (max-width: 600px) {
     .payment-wrapper {
-        min-height: calc(100vh - 150px);
-        padding: 30px 15px;
+        min-height: calc(100vh - 180px);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        padding: 50px 20px;
+        background: radial-gradient(ellipse at center, rgba(212, 160, 23, 0.09) 0%, #080808 55%, #000000 100%);
     }
 
     .payment-card {
-        padding: 30px 22px;
-        max-width: 100%;
-    }
-
-    .payment-title {
-        font-size: 1.4rem;
-    }
-}
-
-@@media (max-width: 400px) {
-    .payment-card {
-        padding: 25px 18px;
+        width: 100%;
+        max-width: 460px;
+        padding: 40px 38px;
+        background: linear-gradient(145deg, #191919, #101010) !important;
+        border: 1px solid rgba(212, 160, 23, 0.7);
+        border-radius: 16px;
+        box-shadow: 0 15px 45px rgba(0, 0, 0, 0.7), 0 0 25px rgba(212, 160, 23, 0.12);
+        text-align: center;
     }
 
     .payment-icon {
-        width: 55px;
-        height: 55px;
+        width: 65px;
+        height: 65px;
+        margin: 0 auto 20px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background: rgba(212, 160, 23, 0.12);
+        border: 1px solid rgba(212, 160, 23, 0.4);
+        border-radius: 50%;
+        color: #D4A017;
     }
-}
 
+    .payment-title {
+        color: #D4A017;
+        font-size: 1.7rem;
+        font-weight: 800;
+        letter-spacing: 1.5px;
+        text-transform: uppercase;
+        margin-bottom: 10px;
+    }
+
+    .payment-subtitle {
+        color: #bdbdbd;
+        font-size: 0.95rem;
+        margin-bottom: 25px;
+    }
+
+    .payment-divider {
+        background-color: rgba(212, 160, 23, 0.3);
+        margin-bottom: 25px;
+    }
+
+    /* NEW: order total box */
+    .order-summary {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 14px 18px;
+        margin-bottom: 20px;
+        color: #c4c4c4;
+        background-color: rgba(255, 255, 255, 0.035);
+        border: 1px solid #333;
+        border-radius: 10px;
+    }
+
+    .order-summary strong {
+        color: #D4A017;
+        font-size: 1.1rem;
+    }
+
+    /* NEW: area that holds the Stripe card form */
+    .stripe-box {
+        text-align: left;
+        margin-bottom: 25px;
+    }
+
+    .form-loading {
+        display: flex;
+        justify-content: center;
+        padding: 30px 0;
+    }
+
+    .pay-btn {
+        min-height: 50px;
+        background: linear-gradient(90deg, #D4A017, #F2C94C) !important;
+        color: #000 !important;
+        font-size: 1rem;
+        font-weight: 800;
+        letter-spacing: 0.8px;
+        border-radius: 8px;
+        box-shadow: 0 5px 15px rgba(212, 160, 23, 0.2);
+        transition: all 0.25s ease;
+    }
+
+    .pay-btn:hover {
+        background: #f5c542 !important;
+        box-shadow: 0 7px 22px rgba(212, 160, 23, 0.4);
+        transform: translateY(-2px);
+    }
+
+    .pay-btn:disabled {
+        opacity: 0.6;
+    }
+
+    .payment-footer {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        gap: 8px;
+        margin-top: 25px;
+        color: #D4A017;
+    }
+
+    .footer-text {
+        color: #999;
+        font-size: 0.8rem;
+    }
+
+    @@media (max-width: 600px) {
+        .payment-wrapper { min-height: calc(100vh - 150px); padding: 30px 15px; }
+        .payment-card { padding: 30px 22px; max-width: 100%; }
+        .payment-title { font-size: 1.4rem; }
+    }
+
+    @@media (max-width: 400px) {
+        .payment-card { padding: 25px 18px; }
+        .payment-icon { width: 55px; height: 55px; }
+    }
 </style>
-
-@* @code {
-    private MudForm? form;
-
-
-    private const int CardNumberLength = 16;
-    private const int CvvLength = 3;
-
-    public class PaymentResponse
-    {
-        public int? id { get; set; }
-        public string name { get; set; }
-        public string number { get; set; }
-        public string date { get; set; }
-        public int? cvv { get; set; }
-    }
-
-
-    private string? ValidateCardNumber(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return "Card number is required.";
-
-        if (!value.All(char.IsDigit))
-            return "Card number must contain only digits.";
-
-        if (value.Length != CardNumberLength)
-            return $"Card number must contain exactly {CardNumberLength} digits.";
-
-        return null; 
-    }
-
-    private string? ValidateExpiryDate(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        return "Expiry date is required.";
-
-        if (!System.Text.RegularExpressions.Regex.IsMatch(
-                value, @"^(0[1-9]|1[0-2])/\d{2}$"))
-            return "Enter a valid date in MM/YY format.";
-
-        var parts = value.Split('/');
-        int month = int.Parse(parts[0]);
-        int year = 2000 + int.Parse(parts[1]);
-
-        var today = DateTime.Today;
-        var expiry = new DateTime(year, month, 1);
-
-        if (expiry < new DateTime(today.Year, today.Month, 1))
-            return "Card has expired.";
-
-        return null;
-    }
-
-    
-    private string? ValidateCvv(string value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return "CVV is required.";
-
-        if (!value.All(char.IsDigit))
-            return "CVV must contain only digits.";
-
-        if (value.Length != CvvLength)
-            return $"CVV must contain exactly {CvvLength} digits.";
-
-        return null;
-    }
-
-    [Parameter]
-    public int BookingId { get; set; }
-
-    private async Task pay()
-    {
-        await form.Validate();
-
-        if (form.IsValid)
-        {
-            var paymentData = new
-            {
-                name = name,
-                number = number,
-                date = date,
-                cvv = cvv,
-                BookingId = BookingId
-            };
-
-            var response = await Http.PostAsJsonAsync(
-                "https://localhost:7218/api/Payment",
-                paymentData);
-
-            if (response.IsSuccessStatusCode)
-            {
-                Navigation.NavigateTo($"/ticket/{BookingId}");
-            }
-        }
-    }
-
-    public string name { get; set; } = string.Empty;
-    public string number { get; set; } = string.Empty;
-    public string date { get; set; } = string.Empty;
-    public string cvv { get; set; } = string.Empty; 
-}
- *@

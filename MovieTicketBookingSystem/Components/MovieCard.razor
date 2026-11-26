@@ -139,7 +139,7 @@
 @code {
     private void buy()
     {
-        Console.WriteLine($"Selected movie title: '{title}'");
+       
 
         Navigation.NavigateTo(
             $"/register?movieName={Uri.EscapeDataString(title ?? string.Empty)}");
