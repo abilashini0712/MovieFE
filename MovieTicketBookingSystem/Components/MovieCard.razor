@@ -1,5 +1,5 @@
 ﻿@inject NavigationManager Navigation
-
+@inject MovieTicketBookingSystem.Services.SelectedMovieService SelectedMovie
 
 @if (!string.IsNullOrEmpty(image))
 {
@@ -139,7 +139,11 @@
 @code {
     private void buy()
     {
-       
+       SelectedMovie.Title = title;
+    SelectedMovie.Image = image;
+
+
+   
 
         Navigation.NavigateTo(
             $"/register?movieName={Uri.EscapeDataString(title ?? string.Empty)}");

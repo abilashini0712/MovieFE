@@ -15,6 +15,7 @@ builder.Services.AddMudServices();
 builder.Services.AddHttpClient();
 
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<MovieTicketBookingSystem.Services.SelectedMovieService>();
 
 
 var app = builder.Build();
