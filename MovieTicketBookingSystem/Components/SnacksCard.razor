@@ -1,5 +1,6 @@
 ﻿@using System.Linq
-
+@using MovieTicketBookingSystem.Models;
+@inject HttpClient Http
 
 <div class="snack-section">
 
@@ -22,123 +23,77 @@
         </div>
     </div>
 
-    <div class="snack-grid">
+    @if (isLoading)
+    {
+        <p class="snack-message">Loading snacks...</p>
+    }
+    else if (!Snacks.Any())
+    {
+        <p class="snack-message">No snacks available right now.</p>
+    }
+    else
+    {
+        <div class="snack-grid">
 
-        @foreach (var snack in VisibleSnacks)
-        {
-            <div class="snack-card">
+            @foreach (var snack in VisibleSnacks)
+            {
+                <div class="snack-card">
 
-                <div class="snack-image-container">
-                    <img src="@snack.Image"
-                         alt="@snack.Name"
-                         class="snack-image" />
+                    <div class="snack-image-container">
+                        <img src="@GetImageSrc(snack)"
+                             alt="@snack.Name"
+                             class="snack-image" />
+                    </div>
+
+                    <div class="snack-details">
+                        <h3>@snack.Name</h3>
+                        <p class="snack-price">Rs. @snack.Price.ToString("N0")</p>
+                    </div>
+
+                    <button class="add-cart-btn"
+                            @onclick="() => AddToCart(snack)">
+                        <i class="bi bi-cart-plus"></i>
+                        ADD TO CART
+                    </button>
+
                 </div>
+            }
 
-                <div class="snack-details">
-
-                    <h3>@snack.Name</h3>
-
-                    <p class="snack-price">
-                        $@snack.Price
-                    </p>
-
-                </div>
-
-                <button class="add-cart-btn"
-                        @onclick="() => AddToCart(snack)">
-                    <i class="bi bi-cart-plus"></i>
-                    ADD TO CART
-                </button>
-
-            </div>
-        }
-
-    </div>
+        </div>
+    }
 
 </div>
 
 @code {
 
     private bool showAllProducts = false;
-
+    private bool isLoading = true;
     private int cartCount = 0;
 
-    private List<SnackItem> Snacks = new()
+    // Snacks now come from the API (added by admin in /manageSnacks)
+    private List<SnackModel> Snacks = new();
+
+    private const string ApiUrl = "https://localhost:7218/api/Snacks";
+
+    protected override async Task OnInitializedAsync()
     {
-        new SnackItem
+        try
         {
-            Name = "Classic Popcorn",
-            Price = "200.RS",
-            Image = "/images/popcorn-bg-remove.png"
-        },
-
-        new SnackItem
+            Snacks = await Http.GetFromJsonAsync<List<SnackModel>>(ApiUrl)
+                     ?? new List<SnackModel>();
+        }
+        catch (Exception ex)
         {
-            Name = "Coca-Cola",
-            Price = "250.RS",
-            Image = "/images/Coca-Cola.png"
-        },
-
-        new SnackItem
+            Console.WriteLine($"Failed to load snacks: {ex.Message}");
+        }
+        finally
         {
-            Name = "Cheese Nachos",
-            Price = "450.RS",
-            Image = "https://images.unsplash.com/photo-1513456852971-30c0b8199d4d?w=500"
-        },
+            isLoading = false;
+        }
+    }
 
-        new SnackItem
-        {
-            Name = "Classic Hot Dog",
-            Price = "300.RS",
-            Image = "https://images.unsplash.com/photo-1612392062798-2dbaa2e1b8a9?w=500"
-        },
-
-        new SnackItem
-        {
-            Name = "Cheese Burger",
-            Price = "1500.RS",
-            Image = "/images/burger-bg-remove.png"
-        },
-
-        new SnackItem
-        {
-            Name = "French Fries",
-            Price =" 250.RS",
-            Image = "https://images.unsplash.com/photo-1573080496219-bb080dd4f877?w=500"
-        },
-
-        new SnackItem
-        {
-            Name = "Chocolate Donut",
-            Price =" 250.RS",
-            Image = "/images/Chocolate-Donut.png"
-        },
-
-        new SnackItem
-        {
-            Name = "Chicken Sandwich",
-            Price =" 500.RS",
-            Image = "https://images.unsplash.com/photo-1606755962773-d324e0a13086?w=500"
-        },
-
-        new SnackItem
-        {
-            Name = "Milk Shake",
-            Price = "350.RS",
-            Image = "/images/Milkeshake-bgremove.png"
-        },
-
-        new SnackItem
-        {
-            Name = "Chocolate Brownie",
-            Price = "350.RS",
-            Image = "/images/Chocolate-brownie.png"
-        },
-
-
-    };
-
-    private IEnumerable<SnackItem> VisibleSnacks =>
+    // Show only 4 snacks until "VIEW ALL PRODUCTS" is clicked
+    private IEnumerable<SnackModel> VisibleSnacks =>
         showAllProducts ? Snacks : Snacks.Take(4);
 
     private void ToggleProducts()
@@ -146,25 +101,23 @@
         showAllProducts = !showAllProducts;
     }
 
-    private void AddToCart(SnackItem snack)
+    private void AddToCart(SnackModel snack)
     {
         cartCount++;
     }
 
-    public class SnackItem
+    // Turn image bytes into something <img> can show
+    private string GetImageSrc(SnackModel snack)
     {
-        public string Name { get; set; } = string.Empty;
+        if (snack.Image == null || snack.Image.Length == 0)
+            return string.Empty;
 
-        public string? Price { get; set; }
-
-        public string Image { get; set; } = string.Empty;
+        return $"data:image/jpeg;base64,{Convert.ToBase64String(snack.Image)}";
     }
 }
 
+<style>
 
-    <style>
-
-   
     /* MAIN SECTION */
 
     .snack-section {
@@ -174,6 +127,12 @@
         border-radius: 12px;
         overflow: hidden;
         box-sizing: border-box;
+    }
+
+    .snack-message {
+        color: #aaa;
+        text-align: center;
+        padding: 30px 0;
     }
 
     /* HEADER */
@@ -306,6 +265,25 @@
             box-shadow: 0 4px 12px rgba(212, 160, 23, 0.25);
         }
 
+    /* VIEW ALL BUTTON */
+
+    .view-all-btn {
+        background: #D4A017;
+        color: #111;
+        border: none;
+        padding: 11px 18px;
+        font-size: 11px;
+        font-weight: 800;
+        cursor: pointer;
+        border-radius: 4px;
+        transition: 0.3s;
+    }
+
+        .view-all-btn:hover {
+            background: #f2c94c;
+            transform: translateY(-2px);
+        }
+
     /* TABLET */
 
     @@media (max-width: 1100px) {
@@ -381,22 +359,5 @@
             font-size: 10px;
         }
     }
-
-    .view-all-btn {
-        background: #D4A017;
-        color: #111;
-        border: none;
-        padding: 11px 18px;
-        font-size: 11px;
-        font-weight: 800;
-        cursor: pointer;
-        border-radius: 4px;
-        transition: 0.3s;
-    }
-
-        .view-all-btn:hover {
-            background: #f2c94c;
-            transform: translateY(-2px);
-        }
 
 </style>

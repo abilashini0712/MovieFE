@@ -1,0 +1,464 @@
+﻿@page "/manageSnacks"
+@using MovieTicketBookingSystem.Models
+@using Microsoft.AspNetCore.Authorization
+@inject HttpClient Http
+@inject IJSRuntime JS
+@attribute [Authorize]
+
+<!-- ===================== ADD / EDIT FORM ===================== -->
+<MudPaper Class="pa-4 edit-snack-card">
+
+    <MudText Typo="Typo.h5" Class="edit-title">
+        @(editingId == null ? "Add Snack" : "Edit Snack")
+    </MudText>
+
+    <MudTextField T="string" Label="Snack Name" @bind-Value="formName" />
+
+    <MudNumericField T="decimal" Label="Price (Rs.)" @bind-Value="formPrice" Min="0" />
+
+    <MudFileUpload T="IBrowserFile" FilesChanged="UploadFiles" Accept="image/*">
+        <ActivatorContent>
+            <MudButton Variant="Variant.Filled" Class="gold-outline-btn">
+                @(editingId == null ? "Choose Image" : "Change Image")
+            </MudButton>
+        </ActivatorContent>
+    </MudFileUpload>
+
+
+
+
+    @if (!string.IsNullOrEmpty(newImageName))
+    {
+        <MudText Class="selected-image">Selected: @newImageName</MudText>
+    }
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <MudText Class="error-text">@errorMessage</MudText>
+    }
+
+    <div class="edit-actions">
+        <MudButton Class="gold-btn" OnClick="SaveSnack">
+            @(editingId == null ? "Add Snack" : "Save Changes")
+        </MudButton>
+
+        @if (editingId != null)
+        {
+            <MudButton Class="cancel-btn" OnClick="ResetForm">Cancel</MudButton>
+        }
+    </div>
+</MudPaper>
+
+<!-- ===================== SNACK LIST ===================== -->
+<MudPaper Class="section">
+    <MudText Typo="Typo.h5" Class="title">All Snacks</MudText>
+</MudPaper>
+
+<div class="ms-grid">
+    @if (isLoading)
+    {
+        <MudText Class="title">Loading snacks...</MudText>
+    }
+    else if (!snacks.Any())
+    {
+        <MudText Class="title">No snacks found.</MudText>
+    }
+    else
+    {
+        @foreach (var snack in snacks)
+        {
+            <div class="ms-card">
+
+                <div class="ms-image-box">
+                    <img src="@GetImageSrc(snack)" alt="@snack.Name" />
+                </div>
+
+                <div class="ms-details">
+                    <h3>@snack.Name</h3>
+                    <span class="ms-price">Rs. @snack.Price.ToString("N0")</span>
+                </div>
+
+                <div class="ms-actions">
+                    <MudButton Class="gold-btn" OnClick="() => StartEdit(snack.Id)">Edit</MudButton>
+                    <MudButton Class="cancel-btn" OnClick="() => DeleteSnack(snack.Id)">Delete</MudButton>
+                </div>
+
+            </div>
+        }
+    }
+</div>
+
+<style>
+    .section {
+        border: 1px solid goldenrod;
+        background-color: black;
+        padding: 20px 30px;
+        margin-bottom: 30px;
+        width: 100%;
+        max-width: 1600px;
+        margin-left: auto;
+        margin-right: auto;
+        box-sizing: border-box;
+        display: flex;
+    }
+
+    .title { color: white; font-weight: bold; }
+
+    /* ---------- form card ---------- */
+    .edit-snack-card {
+        background-color: #000000 !important;
+        border: 1px solid goldenrod;
+        border-radius: 12px;
+        max-width: 600px;
+        margin: 0 auto 40px auto;
+        padding: 30px !important;
+        box-sizing: border-box;
+    }
+
+    .edit-title {
+        color: gold !important;
+        font-weight: bold !important;
+        text-align: center;
+        margin-bottom: 20px;
+    }
+
+    .edit-snack-card .mud-input,
+    .edit-snack-card .mud-input-slot { color: white !important; }
+
+    .edit-snack-card .mud-input-label { color: goldenrod !important; }
+
+    .edit-snack-card .mud-input.mud-input-underline:before {
+        border-bottom: 1px solid goldenrod !important;
+    }
+
+    .gold-outline-btn {
+        background-color: #000000 !important;
+        color: gold !important;
+        border: 1px solid gold !important;
+        border-radius: 8px !important;
+        font-weight: bold !important;
+        margin-top: 20px;
+    }
+
+    .selected-image { color: white !important; margin-top: 10px; }
+
+    .error-text { color: #ff6b6b !important; margin-top: 10px; }
+
+    .edit-actions { display: flex; gap: 10px; margin-top: 25px; }
+
+    .gold-btn {
+        flex: 1;
+        background-color: gold !important;
+        color: #000000 !important;
+        font-weight: bold !important;
+        border-radius: 8px !important;
+    }
+
+    .cancel-btn {
+        flex: 1;
+        color: white !important;
+        border: 1px solid #777 !important;
+        border-radius: 8px !important;
+    }
+
+    /* ---------- snack grid ---------- */
+    .ms-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 24px;
+        max-width: 1600px;
+        margin: 0 auto 40px auto;
+        padding: 0 30px;
+        box-sizing: border-box;
+    }
+
+    .ms-card {
+        background: #191919;
+        border: 1px solid rgba(212, 160, 23, 0.4);
+        border-radius: 12px;
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        box-sizing: border-box;
+    }
+
+    .ms-image-box {
+        height: 180px;
+        background: #242424;
+        border-radius: 8px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        overflow: hidden;
+    }
+
+    .ms-image-box img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+    }
+
+    .ms-details {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        margin: 15px 3px;
+    }
+
+    .ms-details h3 { color: #fff; font-size: 14px; font-weight: 600; margin: 0; }
+
+    .ms-price { color: #D4A017; font-weight: 800; font-size: 14px; white-space: nowrap; }
+
+    .ms-actions { display: flex; gap: 8px; margin-top: auto; }
+
+    @@media (max-width: 900px) {
+        .ms-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    @@media (max-width: 600px) {
+        .ms-grid { grid-template-columns: 1fr; padding: 0 15px; }
+    }
+</style>
+
+@code {
+    // ---------- data ----------
+    private List<SnackModel> snacks = new();
+    private bool isLoading = true;
+
+    // ---------- form fields ----------
+    private int? editingId;          // null = adding a new snack, number = editing that snack
+    private string formName = "";
+    private decimal formPrice;
+    private byte[]? newImage;        // image chosen in the form
+    private string? newImageName;
+    private string? errorMessage;
+
+    // API address (same server as your movies API)
+    private const string ApiUrl = "https://localhost:7218/api/Snacks";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSnacks();
+    }
+
+    // Get all snacks from the API
+    private async Task LoadSnacks()
+    {
+        try
+        {
+            snacks = await Http.GetFromJsonAsync<List<SnackModel>>(ApiUrl)
+                     ?? new List<SnackModel>();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Failed to load snacks: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    // Fill the form with the snack we want to edit
+    private void StartEdit(int id)
+    {
+        var snack = snacks.FirstOrDefault(s => s.Id == id);
+        if (snack == null) return;
+
+        editingId = snack.Id;
+        formName = snack.Name;
+        formPrice = snack.Price;
+        newImage = null;
+        newImageName = null;
+        errorMessage = null;
+    }
+
+    // // Read the chosen image file into bytes
+    // private async Task UploadFiles(IBrowserFile file)
+    // {
+    //     newImageName = file.Name;
+
+    //     using var stream = file.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024); // 5 MB
+    //     using var memoryStream = new MemoryStream();
+    //     await stream.CopyToAsync(memoryStream);
+
+    //     newImage = memoryStream.ToArray();
+    // }
+
+
+    
+    private async Task UploadFiles(IBrowserFile file)
+    {
+        // Clear previous upload information
+        errorMessage = null;
+        newImage = null;
+        newImageName = null;
+
+        if (file == null)
+            return;
+
+        try
+        {
+            // Check whether the selected file is empty
+            if (file.Size == 0)
+            {
+                errorMessage = "The selected image is empty.";
+                return;
+            }
+
+            // Maximum image size: 5 MB
+            const long maxFileSize = 20 * 1024 * 1024;
+
+            if (file.Size > maxFileSize)
+            {
+                errorMessage = "Image size must be less than 5 MB.";
+                return;
+            }
+
+            // Read the selected image
+            await using var stream = file.OpenReadStream(
+                maxAllowedSize: maxFileSize);
+
+            using var memoryStream = new MemoryStream();
+
+            await stream.CopyToAsync(memoryStream);
+
+            // Convert image into byte array
+            byte[] imageBytes = memoryStream.ToArray();
+
+            if (imageBytes.Length == 0)
+            {
+                errorMessage = "Unable to read the selected image.";
+                return;
+            }
+
+            // Store the image bytes
+            newImage = imageBytes;
+            newImageName = file.Name;
+
+            Console.WriteLine($"Image Name: {newImageName}");
+            Console.WriteLine($"Image Size: {newImage.Length} bytes");
+        }
+        catch (Exception ex)
+        {
+            newImage = null;
+            newImageName = null;
+
+            errorMessage = $"Image upload failed: {ex.Message}";
+
+            Console.WriteLine($"Image upload error: {ex}");
+        }
+    }
+
+
+
+
+    // Add (POST) or update (PUT) depending on editingId
+    private async Task SaveSnack()
+    {
+        errorMessage = null;
+
+        // simple validation
+        if (string.IsNullOrWhiteSpace(formName))
+        {
+            errorMessage = "Please enter a snack name.";
+            return;
+        }
+        if (formPrice <= 0)
+        {
+            errorMessage = "Please enter a price greater than 0.";
+            return;
+        }
+        // if (editingId == null && newImage == null)
+        // {
+        //     errorMessage = "Please choose an image.";
+        //     return;
+        // }
+
+        // Image is compulsory when adding a new snack
+        if (editingId == null &&
+            (newImage == null || newImage.Length == 0))
+        {
+            errorMessage = "Please choose a valid image.";
+            return;
+        }
+
+
+        HttpResponseMessage response;
+
+        if (editingId == null)
+        {
+            // ADD new snack
+            var snack = new SnackModel
+            {
+                Name = formName,
+                Price = formPrice,
+                Image = newImage
+            };
+            response = await Http.PostAsJsonAsync(ApiUrl, snack);
+        }
+        else
+        {
+            // UPDATE existing snack (keep old image unless a new one was chosen)
+            var snack = new SnackModel
+            {
+                Id = editingId.Value,
+                Name = formName,
+                Price = formPrice,
+                Image = newImage
+            };
+            response = await Http.PutAsJsonAsync($"{ApiUrl}/{editingId}", snack);
+        }
+
+        if (response.IsSuccessStatusCode)
+        {
+            ResetForm();
+            await LoadSnacks();
+        }
+        else
+        {
+            errorMessage = "Save failed. Please try again.";
+            Console.WriteLine($"Save failed: {response.StatusCode}");
+            Console.WriteLine(await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    // Clear the form and go back to "Add" mode
+    private void ResetForm()
+    {
+        editingId = null;
+        formName = "";
+        formPrice = 0;
+        newImage = null;
+        newImageName = null;
+        errorMessage = null;
+    }
+
+    // Ask for confirmation, then delete
+    private async Task DeleteSnack(int id)
+    {
+        bool confirmed = await JS.InvokeAsync<bool>("confirm", "Are you sure you want to delete this snack?");
+        if (!confirmed) return;
+
+        var response = await Http.DeleteAsync($"{ApiUrl}/{id}");
+
+        if (response.IsSuccessStatusCode)
+        {
+            await LoadSnacks();
+        }
+        else
+        {
+            Console.WriteLine($"Delete failed: {response.StatusCode}");
+        }
+    }
+
+    // Turn image bytes into something <img> can show
+    private string GetImageSrc(SnackModel snack)
+    {
+        if (snack.Image == null || snack.Image.Length == 0)
+            return string.Empty;
+
+        return $"data:image/jpeg;base64,{Convert.ToBase64String(snack.Image)}";
+    }
+}

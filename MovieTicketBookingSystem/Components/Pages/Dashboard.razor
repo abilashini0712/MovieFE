@@ -32,6 +32,10 @@
             Manage Movies
         </MudButton>
 
+        <MudButton OnClick="manageSnacks">
+            Manage Snacks
+        </MudButton>
+
     </MudGrid>
 
 
@@ -274,7 +278,7 @@
 
 @code {
 
-    
+
 
     private void addMovie()
     {
@@ -291,6 +295,10 @@
         Navigation.NavigateTo("/manageMovies");
     }
 
+    private void manageSnacks()
+    {
+        Navigation.NavigateTo("/manageSnacks");
+    }
 
    
  private string[] Months =
