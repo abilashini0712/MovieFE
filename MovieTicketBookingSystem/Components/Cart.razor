@@ -1,0 +1,904 @@
+﻿@page "/cart"
+
+
+@using MovieTicketBookingSystem.Models
+@using System.Net.Http.Json
+@using System.Linq
+
+@inject HttpClient Http
+@inject NavigationManager Navigation
+
+
+
+<div class="cart-page">
+
+    <!-- HEADER -->
+    <div class="cart-header">
+
+        <div>
+            <h1>Shopping <span>Cart</span></h1>
+            <p>Your favourite snacks are waiting for you!</p>
+        </div>
+
+        <div class="cart-header-count">
+            <i class="bi bi-cart3"></i>
+            <span>@ItemCount ITEMS</span>
+        </div>
+
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="empty-cart">
+            <h2>Loading your cart...</h2>
+        </div>
+    }
+    else if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="empty-cart">
+            <h2>Unable to load cart</h2>
+            <p>@errorMessage</p>
+
+            <button class="continue-btn"
+                    @onclick="LoadCart">
+                TRY AGAIN
+            </button>
+        </div>
+    }
+    else if (!CartItems.Any())
+    {
+        <!-- EMPTY CART -->
+        <div class="empty-cart">
+
+            <i class="bi bi-cart-x"></i>
+
+            <h2>Your Cart is Empty</h2>
+
+            <p>Add your favourite snacks and enjoy your movie!</p>
+
+            <button class="continue-btn"
+                    @onclick="ContinueShopping">
+                CONTINUE SHOPPING
+            </button>
+
+        </div>
+    }
+    else
+    {
+        <div class="cart-layout">
+
+            <!-- LEFT: CART ITEMS -->
+            <div class="cart-items-section">
+
+                <div class="cart-section-title">
+                    <h3>Your Items</h3>
+                    <span>@ItemCount Items</span>
+                </div>
+
+                @foreach (var item in CartItems)
+                {
+                    @if (item.Snack != null)
+                    {
+                        <div class="cart-item" @key="item.Id">
+
+                            <!-- PRODUCT IMAGE -->
+                            <div class="cart-product-image">
+
+                                @if (item.Snack.Image != null &&
+                                     item.Snack.Image.Length > 0)
+                                {
+                                    <img src="@GetImageSrc(item.Snack)"
+                                         alt="@item.Snack.Name" />
+                                }
+                                else
+                                {
+                                    <i class="bi bi-image"></i>
+                                }
+
+                            </div>
+
+                            <!-- PRODUCT DETAILS -->
+                            <div class="cart-product-details">
+
+                                <h3>@item.Snack.Name</h3>
+
+                                <p class="unit-price">
+                                    Rs. @item.Snack.Price.ToString("N2")
+                                </p>
+
+                                <button class="remove-mobile"
+                                        @onclick="() => RemoveSnack(item.Id)">
+                                    <i class="bi bi-trash"></i>
+                                    Remove
+                                </button>
+
+                            </div>
+
+                            <!-- QUANTITY -->
+                            <div class="quantity-control">
+
+                                <button @onclick="() => Decrease(item.Id)"
+                                        disabled="@(item.Quantity <= 1 || isUpdating)">
+                                    −
+                                </button>
+
+                                <span>@item.Quantity</span>
+
+                                <button @onclick="() => Increase(item.Id)"
+                                        disabled="@isUpdating">
+                                    +
+                                </button>
+
+                            </div>
+
+                            <!-- TOTAL PRICE -->
+                            <div class="cart-item-total">
+                                Rs. @item.TotalPrice.ToString("N2")
+                            </div>
+
+                            <!-- REMOVE -->
+                            <button class="remove-btn"
+                                    title="Remove snack"
+                                    @onclick="() => RemoveSnack(item.Id)"
+                                    disabled="@isUpdating">
+                                <i class="bi bi-trash3"></i>
+                            </button>
+
+                        </div>
+                    }
+                }
+
+                <!-- CONTINUE SHOPPING -->
+                <button class="continue-shopping"
+                        @onclick="ContinueShopping">
+                    <i class="bi bi-arrow-left"></i>
+                    Continue Shopping
+                </button>
+
+            </div>
+
+            <!-- RIGHT: ORDER SUMMARY -->
+            <div class="order-summary">
+
+                <h2>
+                    <i class="bi bi-cart3"></i>
+                    Order <span>Summary</span>
+                </h2>
+
+                <div class="summary-divider"></div>
+
+                <div class="summary-row">
+                    <span>Subtotal</span>
+                    <strong>Rs. @Subtotal.ToString("N2")</strong>
+                </div>
+
+               @*  <div class="summary-row">
+                    <span>Shipping</span>
+                    <strong class="free-text">Free</strong>
+                </div> *@
+
+                
+
+                <div class="summary-divider"></div>
+
+                <div class="summary-total">
+                    <span>Total</span>
+                    <strong>
+                        Rs. @GrandTotal.ToString("N2")
+                    </strong>
+                </div>
+
+                <button class="checkout-btn"
+                        @onclick="ProceedToCheckout">
+                    <i class="bi bi-credit-card"></i>
+                    PROCEED TO CHECKOUT
+                    <i class="bi bi-arrow-right"></i>
+                </button>
+
+                <button class="clear-cart-btn"
+                        @onclick="ClearCart"
+                        disabled="@isUpdating">
+                    <i class="bi bi-trash3"></i>
+                    CLEAR CART
+                </button>
+
+            </div>
+
+        </div>
+    }
+
+</div>
+
+
+@code {
+
+    // Cart items retrieved from the database
+    private List<CartItemResponse> CartItems = new();
+
+    // Temporary test user ID
+    // Replace with the actual logged-in user's ID later
+    private int userId = 1;
+
+    // Backend API URL
+    private const string ApiUrl =
+        "https://localhost:7218/api/Cart";
+
+    private bool isLoading = true;
+    private bool isUpdating = false;
+
+    private string errorMessage = string.Empty;
+
+    // Calculate cart subtotal
+    private decimal Subtotal =>
+        CartItems.Sum(x => x.TotalPrice);
+
+    // Count total quantities
+    private int ItemCount =>
+        CartItems.Sum(x => x.Quantity);
+
+    // Tax amount
+    private decimal Tax => 0;
+
+    // Final total
+    private decimal GrandTotal =>
+        Subtotal + Tax;
+
+
+    // LOAD CART FROM DATABASE
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCart();
+    }
+
+
+    private async Task LoadCart()
+    {
+        try
+        {
+            isLoading = true;
+            errorMessage = string.Empty;
+
+            var result = await Http.GetFromJsonAsync<
+                List<CartItemResponse>>(
+                    $"{ApiUrl}/{userId}");
+
+            CartItems = result ?? new List<CartItemResponse>();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+
+            Console.WriteLine(
+                $"Loading cart failed: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+
+    // UPDATE QUANTITY
+    private async Task UpdateQuantity(
+        CartItemResponse item, int quantity)
+    {
+        if (quantity < 1 || isUpdating)
+            return;
+
+        try
+        {
+            isUpdating = true;
+
+            var response = await Http.PutAsync(
+                $"{ApiUrl}/quantity?id={item.Id}&quantity={quantity}",
+                null);
+
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadCart();
+            }
+            else
+            {
+                errorMessage = await response.Content.ReadAsStringAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isUpdating = false;
+        }
+    }
+
+
+    // INCREASE QUANTITY
+    private async Task Increase(int id)
+    {
+        var item = CartItems.FirstOrDefault(x => x.Id == id);
+
+        if (item != null)
+        {
+            await UpdateQuantity(item, item.Quantity + 1);
+        }
+    }
+
+
+    // DECREASE QUANTITY
+    private async Task Decrease(int id)
+    {
+        var item = CartItems.FirstOrDefault(x => x.Id == id);
+
+        if (item != null && item.Quantity > 1)
+        {
+            await UpdateQuantity(item, item.Quantity - 1);
+        }
+    }
+
+
+    // REMOVE ONE SNACK
+    private async Task RemoveSnack(int id)
+    {
+        if (isUpdating)
+            return;
+
+        try
+        {
+            isUpdating = true;
+
+            var response = await Http.DeleteAsync(
+                $"{ApiUrl}/{id}");
+
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadCart();
+            }
+            else
+            {
+                errorMessage = await response.Content.ReadAsStringAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isUpdating = false;
+        }
+    }
+
+
+    // CLEAR ENTIRE CART
+    private async Task ClearCart()
+    {
+        if (isUpdating)
+            return;
+
+        try
+        {
+            isUpdating = true;
+
+            var response = await Http.DeleteAsync(
+                $"{ApiUrl}/clear/{userId}");
+
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadCart();
+            }
+            else
+            {
+                errorMessage = await response.Content.ReadAsStringAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isUpdating = false;
+        }
+    }
+
+
+    // CONTINUE SHOPPING
+    private void ContinueShopping()
+    {
+        Navigation.NavigateTo("/snacks");
+    }
+
+
+    // CONVERT IMAGE BYTES TO BASE64
+    private string GetImageSrc(SnackModel snack)
+    {
+        if (snack.Image == null || snack.Image.Length == 0)
+            return string.Empty;
+
+        return $"data:image/jpeg;base64,{Convert.ToBase64String(snack.Image)}";
+    }
+
+
+    // CHECKOUT
+    private void ProceedToCheckout()
+    {
+        Navigation.NavigateTo("/payment");
+    }
+
+}
+
+
+
+<style>
+    
+    /* MAIN PAGE */
+
+    .cart-page {
+        min-height: 100vh;
+        padding: 35px;
+        background: #080808;
+        color: #fff;
+    }
+
+    /* HEADER */
+
+    .cart-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        border-bottom: 2px solid #D4A017;
+        padding-bottom: 25px;
+        margin-bottom: 30px;
+    }
+
+        .cart-header h1 {
+            font-size: 35px;
+            font-weight: 800;
+            margin: 0;
+        }
+
+            .cart-header h1 span,
+            .order-summary h2 span {
+                color: #D4A017;
+            }
+
+        .cart-header p {
+            color: #aaa;
+            margin-top: 8px;
+        }
+
+    .cart-header-count {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        border: 1px solid #D4A017;
+        border-radius: 30px;
+        padding: 13px 22px;
+        color: #D4A017;
+        font-weight: 700;
+    }
+
+        .cart-header-count i {
+            font-size: 23px;
+        }
+
+    /* MAIN LAYOUT */
+
+    .cart-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(300px, 0.9fr);
+        gap: 25px;
+        align-items: start;
+    }
+
+    /* CART ITEMS */
+
+    .cart-items-section {
+        display: flex;
+        flex-direction: column;
+        gap: 15px;
+    }
+
+    .cart-section-title {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 5px;
+    }
+
+        .cart-section-title h3 {
+            font-size: 21px;
+            font-weight: 700;
+            color: #fff;
+        }
+
+        .cart-section-title span {
+            color: #D4A017;
+        }
+
+    /* ITEM CARD */
+
+    .cart-item {
+        display: grid;
+        grid-template-columns: 145px minmax(100px, 1fr) auto auto 35px;
+        align-items: center;
+        gap: 22px;
+        padding: 14px;
+        background: linear-gradient(145deg, #171717, #0c0c0c);
+        border: 1px solid rgba(212, 160, 23, 0.65);
+        border-radius: 18px;
+        transition: 0.3s ease;
+    }
+
+        .cart-item:hover {
+            border-color: #ffc629;
+            box-shadow: 0 5px 20px rgba(212, 160, 23, 0.12);
+        }
+
+    /* PRODUCT IMAGE */
+
+    .cart-product-image {
+        width: 145px;
+        height: 115px;
+        background: #222;
+        border: 1px solid rgba(212, 160, 23, 0.4);
+        border-radius: 12px;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+        .cart-product-image img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            padding: 5px;
+        }
+
+        .cart-product-image i {
+            color: #D4A017;
+            font-size: 30px;
+        }
+
+    /* PRODUCT DETAILS */
+
+    .cart-product-details h3 {
+        font-size: 19px;
+        font-weight: 700;
+        color: #fff;
+        margin-bottom: 8px;
+    }
+
+    .unit-price {
+        color: #D4A017;
+        font-size: 17px;
+        font-weight: 700;
+    }
+
+    /* QUANTITY */
+
+    .quantity-control {
+        display: flex;
+        align-items: center;
+        gap: 15px;
+        padding: 7px 12px;
+        border: 1px solid #9d7616;
+        border-radius: 30px;
+        background: #111;
+    }
+
+        .quantity-control button {
+            width: 30px;
+            height: 30px;
+            border: none;
+            border-radius: 50%;
+            background: #252525;
+            color: #D4A017;
+            font-size: 21px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+            .quantity-control button:hover:not(:disabled) {
+                background: #D4A017;
+                color: #000;
+            }
+
+            .quantity-control button:disabled {
+                opacity: 0.35;
+                cursor: not-allowed;
+            }
+
+        .quantity-control span {
+            min-width: 20px;
+            text-align: center;
+            color: white;
+            font-weight: 700;
+        }
+
+    /* ITEM TOTAL */
+
+    .cart-item-total {
+        color: #D4A017;
+        font-size: 18px;
+        font-weight: 800;
+        white-space: nowrap;
+    }
+
+    /* REMOVE BUTTON */
+
+    .remove-btn {
+        width: 38px;
+        height: 38px;
+        border: 1px solid #555;
+        border-radius: 50%;
+        background: transparent;
+        color: #fff;
+        cursor: pointer;
+        font-size: 17px;
+    }
+
+        .remove-btn:hover {
+            background: #b51e2b;
+            border-color: #b51e2b;
+        }
+
+    .remove-mobile {
+        display: none;
+    }
+
+    /* ORDER SUMMARY */
+
+    .order-summary {
+        padding: 25px;
+        background: linear-gradient(145deg, #171717, #080808);
+        border: 2px solid #D4A017;
+        border-radius: 20px;
+        position: sticky;
+        top: 20px;
+        box-shadow: 0 10px 30px rgba(212, 160, 23, 0.08);
+    }
+
+        .order-summary h2 {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 23px;
+            font-weight: 800;
+        }
+
+            .order-summary h2 i {
+                color: #D4A017;
+                font-size: 26px;
+            }
+
+    .summary-divider {
+        height: 1px;
+        background: rgba(212, 160, 23, 0.6);
+        margin: 22px 0;
+    }
+
+    .summary-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin: 20px 0;
+        color: #ccc;
+        gap: 10px;
+    }
+
+        .summary-row strong {
+            color: #fff;
+        }
+
+    .free-text {
+        color: #D4A017 !important;
+    }
+
+    .summary-total {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 23px;
+        font-weight: 800;
+        margin: 25px 0;
+        gap: 10px;
+    }
+
+        .summary-total strong {
+            color: #D4A017;
+            font-size: 27px;
+        }
+
+    /* CHECKOUT BUTTON */
+
+    .checkout-btn {
+        width: 100%;
+        min-height: 55px;
+        background: linear-gradient(135deg, #f5c02d, #D4A017);
+        color: #090909;
+        border: none;
+        border-radius: 12px;
+        font-size: 14px;
+        font-weight: 800;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        transition: 0.3s;
+    }
+
+        .checkout-btn:hover {
+            background: #ffda55;
+            transform: translateY(-2px);
+            box-shadow: 0 6px 18px rgba(212, 160, 23, 0.3);
+        }
+
+    /* CLEAR CART */
+
+    .clear-cart-btn {
+        width: 100%;
+        min-height: 48px;
+        margin-top: 15px;
+        border: 1px solid #D4A017;
+        border-radius: 10px;
+        background: transparent;
+        color: #fff;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+        .clear-cart-btn:hover {
+            background: #D4A017;
+            color: #000;
+        }
+
+    /* CONTINUE SHOPPING */
+
+    .continue-shopping {
+        align-self: flex-start;
+        margin-top: 15px;
+        padding: 13px 22px;
+        border: 1px solid #D4A017;
+        border-radius: 30px;
+        background: transparent;
+        color: #fff;
+        font-size: 14px;
+        cursor: pointer;
+    }
+
+        .continue-shopping:hover {
+            background: #D4A017;
+            color: #000;
+        }
+
+    /* EMPTY CART */
+
+    .empty-cart {
+        text-align: center;
+        padding: 90px 20px;
+        border: 1px solid #D4A017;
+        border-radius: 18px;
+        background: #121212;
+    }
+
+        .empty-cart > i {
+            font-size: 65px;
+            color: #D4A017;
+        }
+
+        .empty-cart h2 {
+            margin-top: 20px;
+        }
+
+        .empty-cart p {
+            color: #aaa;
+            margin: 12px 0 25px;
+        }
+
+    .continue-btn {
+        padding: 13px 25px;
+        border: none;
+        border-radius: 8px;
+        background: #D4A017;
+        color: #000;
+        font-weight: 800;
+        cursor: pointer;
+    }
+
+    /* RESPONSIVE */
+
+    @@media (max-width: 1100px) {
+        .cart-layout {
+            grid-template-columns: 1fr;
+        }
+
+        .order-summary {
+            position: static;
+        }
+    }
+
+    @@media (max-width: 700px) {
+        .cart-page {
+            padding: 18px 12px;
+        }
+
+        .cart-header {
+            align-items: flex-start;
+            gap: 15px;
+        }
+
+            .cart-header h1 {
+                font-size: 26px;
+            }
+
+        .cart-header-count {
+            padding: 9px 12px;
+            font-size: 11px;
+        }
+
+        .cart-item {
+            grid-template-columns: 90px 1fr auto;
+            gap: 10px;
+            padding: 10px;
+        }
+
+        .cart-product-image {
+            width: 90px;
+            height: 95px;
+        }
+
+        .cart-product-details h3 {
+            font-size: 14px;
+        }
+
+        .unit-price {
+            font-size: 14px;
+        }
+
+        .quantity-control {
+            grid-column: 2;
+            justify-self: start;
+            gap: 8px;
+            padding: 4px 7px;
+        }
+
+        .cart-item-total {
+            grid-column: 3;
+            grid-row: 1;
+            font-size: 14px;
+        }
+
+        .remove-btn {
+            display: none;
+        }
+
+        .remove-mobile {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            border: none;
+            background: transparent;
+            color: #e76b6b;
+            padding: 0;
+            margin-top: 5px;
+            cursor: pointer;
+        }
+
+        .order-summary {
+            padding: 18px;
+        }
+
+        .summary-total {
+            font-size: 19px;
+        }
+
+            .summary-total strong {
+                font-size: 22px;
+            }
+    }
+
+</style>

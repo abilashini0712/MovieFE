@@ -1,6 +1,10 @@
 ﻿@using System.Linq
 @using MovieTicketBookingSystem.Models;
+@using MovieTicketBookingSystem.Services
+@inject SnackCartService CartService
 @inject HttpClient Http
+@inject NavigationManager Navigation
+
 
 <div class="snack-section">
 
@@ -13,7 +17,7 @@
         <div class="snack-header-actions">
             <span class="cart-count">
                 <i class="bi bi-cart3"></i>
-                CART (@cartCount)
+                CART (@CartService.ItemCount)
             </span>
 
             <button class="view-all-btn" @onclick="ToggleProducts">
@@ -101,10 +105,52 @@
         showAllProducts = !showAllProducts;
     }
 
-    private void AddToCart(SnackModel snack)
+    // private void AddToCart(SnackModel snack)
+    // {
+    //     CartService.AddSnack(snack);
+
+    //     Navigation.NavigateTo("/cart");
+    // }
+
+
+    
+    private async Task AddToCart(SnackModel snack)
     {
-        cartCount++;
+        // Temporary test user ID.
+        // Replace this with the logged-in user's actual ID.
+        int userId = 1;
+
+        var cartItem = new
+        {
+            UserId = userId,
+            SnackId = snack.Id,
+            Quantity = 1
+        };
+
+        try
+        {
+            var response = await Http.PostAsJsonAsync(
+                "https://localhost:7218/api/Cart",
+                cartItem
+            );
+
+            if (response.IsSuccessStatusCode)
+            {
+                Navigation.NavigateTo("/cart");
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                Console.WriteLine($"Add to cart failed: {error}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Cart error: {ex.Message}");
+        }
     }
+
+
 
     // Turn image bytes into something <img> can show
     private string GetImageSrc(SnackModel snack)

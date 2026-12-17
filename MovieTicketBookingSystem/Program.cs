@@ -15,6 +15,7 @@ builder.Services.AddMudServices();
 builder.Services.AddHttpClient();
 
 builder.Services.AddScoped<TokenService>();
+builder.Services.AddScoped<SnackCartService>();
 builder.Services.AddScoped<MovieTicketBookingSystem.Services.SelectedMovieService>();
 
 
